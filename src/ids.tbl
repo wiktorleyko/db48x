@@ -1158,7 +1158,11 @@ SETTING_BITS(EditorFont,          settings::font_id, 4,   settings::FIRST_FONT, 
 SETTING_BITS(MultilineEditorFont, settings::font_id, 4,   settings::FIRST_FONT, settings::LAST_FONT, settings::STACK)
 SETTING_BITS(CursorFont,          settings::font_id, 4,   settings::FIRST_FONT, settings::LAST_FONT, settings::HELP)
 SETTING_BITS(MultilineCursorFont, settings::font_id, 4,   settings::FIRST_FONT, settings::LAST_FONT, settings::HELP)
+#ifdef DM48
+SETTING_BITS(HeaderFont, settings::font_id, 4,   settings::FIRST_FONT, settings::LAST_FONT, settings::HELP)
+#else
 SETTING_BITS(HeaderFont, settings::font_id, 4,   settings::FIRST_FONT, settings::LAST_FONT, settings::LIB17)
+#endif
 
 SETTING_ENUM(NumberSpaces,      nullptr,        NumberSeparatorCommand)
 SETTING_ENUM(NumberDotOrComma,  nullptr,        NumberSeparatorCommand)

@@ -106,7 +106,11 @@ void font_defaults()
     GENERATED_FONT(StackFont);
     GENERATED_FONT(EditorFont);
 
+#ifdef DM48
+    ErrorFont        = HelpFont;
+#else
     ErrorFont        = SkrMono13x18;
+#endif
     MenuFont         = HelpFont;
 
     HelpBoldFont     = HelpFont;
