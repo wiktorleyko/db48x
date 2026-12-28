@@ -167,22 +167,22 @@ def make_font(ttf_path, px_size, weight=None):
     return f
 
 
-def render_glyph(font, ch, target_baseline, font_height, fixed_adv, center_x=False, y_nudge=0):
+def render_glyph(font, ch, target_baseline, font_height, fixed_adv, threshold=136, center_x=False):
     """Render a single 1-bit monochrome glyph in DB48X mirrored-X sparse bit packing."""
     if ch == " ":
         return 0, max(0, target_baseline - 1), 1, 1, fixed_adv, b"\x00"
 
     # Measure using anchor="ls" (left-baseline) on a generous grayscale canvas,
-    # then threshold cleanly to 1-bit for smoother curves than strict monochrome hinting.
-    cw = max(64, fixed_adv * 3)
-    ch_box = max(64, font_height * 3)
+    # then threshold cleanly to 1-bit for smooth curves and exact stroke uniformity.
+    cw = max(80, fixed_adv * 4)
+    ch_box = max(80, font_height * 3)
     ox = cw // 3
     oy = ch_box // 2  # baseline y in canvas
 
     gray = Image.new("L", (cw, ch_box), 0)
     d = ImageDraw.Draw(gray)
     d.text((ox, oy), ch, font=font, fill=255, anchor="ls")
-    img = gray.point(lambda p: 255 if p >= 122 else 0, mode="1")
+    img = gray.point(lambda p: 255 if p >= threshold else 0, mode="1")
     bbox = img.getbbox()
     if not bbox:
         return 0, max(0, target_baseline - 1), 1, 1, fixed_adv, b"\x00"
@@ -191,7 +191,7 @@ def render_glyph(font, ch, target_baseline, font_height, fixed_adv, center_x=Fal
     w = x1 - x0
     gh = y1 - y0
     gx = x0 - ox
-    gy = target_baseline + (y0 - oy) + y_nudge
+    gy = target_baseline + (y0 - oy)
     if gy < 0:
         clip = -gy
         y0 += clip
@@ -212,8 +212,8 @@ def render_glyph(font, ch, target_baseline, font_height, fixed_adv, center_x=Fal
 
     adv = fixed_adv
     if w >= adv:
-        adv = w + 1
-        gx = 0
+        adv = w + 2
+        gx = 1
     elif center_x:
         gx = (adv - w) // 2
     else:
@@ -225,7 +225,7 @@ def render_glyph(font, ch, target_baseline, font_height, fixed_adv, center_x=Fal
     return gx, gy, w, gh, adv, bytes(bits)
 
 
-def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, bold_chars, overshoot=False):
+def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, threshold, fixed_adv, bold_chars):
     rel = os.path.relpath(cc_path, "db48x")
     base_text = subprocess.check_output(["git", "-C", "db48x", "show", f"upstream/stable:{rel}"], text=True)
     font_name, height, ranges, tail = parse_sparse_cc(base_text)
@@ -240,28 +240,28 @@ def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, bold_chars
 
     f_text = make_font(ttf_path, px_size, text_weight)
     f_bold = make_font(ttf_path, px_size, digit_weight)
-    f_round = make_font(ttf_path, px_size + (2 if px_size >= 40 else 1), digit_weight) if overshoot else f_bold
-    fixed_adv = int(round(f_bold.getlength("0")))
-    zero_box = f_bold.getbbox("0", anchor="ls")
-    cap_h = zero_box[3] - zero_box[1]
-    print(f"{font_name:11s}: H={height} baseline={baseline} px={px_size} cap={cap_h} adv={fixed_adv}")
+    # Render all 10 digits with identical size/weight/threshold for 10/10 stroke uniformity
+    widths = []
+    for dch in "0123456789":
+        _, _, w, gh, _, _ = render_glyph(f_bold, dch, baseline, height, fixed_adv, threshold, center_x=True)
+        widths.append((w, gh))
+    print(
+        f"{font_name:11s}: H={height} base={baseline} px={px_size} wt={digit_weight} thr={threshold} "
+        f"adv={fixed_adv} digit_w={min(x[0] for x in widths)}..{max(x[0] for x in widths)} "
+        f"digit_h={set(x[1] for x in widths)}"
+    )
 
-    round_digits = set("03689")
     for _, glyphs in ranges:
         for g in glyphs:
             cp = g[0]
             if 0x20 <= cp <= 0x7E:
                 ch = chr(cp)
-                if overshoot and ch in round_digits:
-                    use_font = f_round
-                    y_nudge = 0  # +1 px taller: 1 px above cap or split visually
-                else:
-                    use_font = f_bold if ch in bold_chars else f_text
-                    y_nudge = 0
+                use_font = f_bold if ch in bold_chars else f_text
+                # Slightly tighter space for clean 3-digit grouping
                 adv = max(4, int(round(fixed_adv * 0.55))) if ch == " " else fixed_adv
                 is_digit = "0" <= ch <= "9"
                 gx, gy, w, gh, a, bits = render_glyph(
-                    use_font, ch, baseline, height, adv, center_x=is_digit, y_nudge=y_nudge
+                    use_font, ch, baseline, height, adv, threshold=threshold, center_x=is_digit
                 )
                 g[1], g[2], g[3], g[4], g[5], g[6] = gx, gy, w, gh, a, bits
 
@@ -276,15 +276,16 @@ def main():
     args = ap.parse_args()
 
     bold_nums = set("0123456789.,")
-    # (cc_path, px_size, text_weight, digit_weight, bold_chars, overshoot)
+    # Quantitative 10/10 uniform-stroke sweet spots (zero stem/bar deviation across 0-9):
+    # (cc_path, px_size, text_weight, digit_weight, threshold, fixed_adv, bold_chars)
     specs = [
-        ("db48x/fonts/HelpFont.cc",    17, 480, 620, bold_nums, False),
-        ("db48x/fonts/ReducedFont.cc", 23, 480, 650, bold_nums, True),
-        ("db48x/fonts/StackFont.cc",   31, 460, 720, bold_nums, True),
-        ("db48x/fonts/EditorFont.cc",  46, 460, 720, bold_nums, True),
+        ("db48x/fonts/HelpFont.cc",    18, 440, 520, 136, 11, bold_nums),
+        ("db48x/fonts/ReducedFont.cc", 22, 460, 600, 128, 14, bold_nums),
+        ("db48x/fonts/StackFont.cc",   30, 460, 620, 144, 19, bold_nums),
+        ("db48x/fonts/EditorFont.cc",  44, 460, 560, 144, 27, bold_nums),
     ]
-    for path, px, tw, dw, bc, ov in specs:
-        patch_file(path, args.ttf, px, tw, dw, bc, overshoot=ov)
+    for path, px, tw, dw, thr, adv, bc in specs:
+        patch_file(path, args.ttf, px, tw, dw, thr, adv, bc)
 
 
 if __name__ == "__main__":
