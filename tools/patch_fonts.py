@@ -279,7 +279,7 @@ def main():
     # Quantitative 10/10 uniform-stroke sweet spots (zero stem/bar deviation across 0-9):
     # (cc_path, px_size, text_weight, digit_weight, threshold, fixed_adv, bold_chars)
     specs = [
-        ("db48x/fonts/HelpFont.cc",    18, 440, 520, 136, 11, bold_nums),
+        ("db48x/fonts/HelpFont.cc",    16, 440, 520, 136,  9, bold_nums),
         ("db48x/fonts/ReducedFont.cc", 22, 460, 600, 128, 14, bold_nums),
         ("db48x/fonts/StackFont.cc",   30, 460, 620, 144, 19, bold_nums),
         ("db48x/fonts/EditorFont.cc",  44, 460, 560, 144, 27, bold_nums),
