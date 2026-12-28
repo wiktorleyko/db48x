@@ -167,14 +167,148 @@ def make_font(ttf_path, px_size, weight=None):
     return f
 
 
+def _measure_stems(grid, max_w):
+    """Return horizontal black run widths across the middle 60% of rows (excluding wide bars)."""
+    gh = len(grid)
+    if gh < 4:
+        return []
+    runs = []
+    r0 = max(1, int(gh * 0.2))
+    r1 = max(r0 + 1, int(gh * 0.8))
+    for r in range(r0, r1):
+        cur = 0
+        for v in grid[r]:
+            if v:
+                cur += 1
+            elif cur:
+                if cur <= max_w:
+                    runs.append(cur)
+                cur = 0
+        if cur and cur <= max_w:
+            runs.append(cur)
+    return runs
+
+
+def _stem_asymmetry(grid, max_w):
+    """Average |left_stem - right_stem| across middle rows that have exactly 2 stems."""
+    gh = len(grid)
+    if gh < 5:
+        return 0.0
+    r0 = max(1, int(gh * 0.25))
+    r1 = max(r0 + 1, int(gh * 0.75))
+    tot = 0.0
+    cnt = 0
+    for r in range(r0, r1):
+        rr = []
+        cur = 0
+        for v in grid[r]:
+            if v:
+                cur += 1
+            elif cur:
+                rr.append(cur)
+                cur = 0
+        if cur:
+            rr.append(cur)
+        if len(rr) == 2 and max(rr) <= max_w:
+            tot += abs(rr[0] - rr[1])
+            cnt += 1
+    return tot / cnt if cnt else 0.0
+
+
 def render_glyph(font, ch, target_baseline, font_height, fixed_adv, threshold=136,
-                 center_x=False, sym_h=False, sym_v=False):
-    """Render a single 1-bit monochrome glyph in DB48X mirrored-X sparse bit packing."""
+                 center_x=False, sym_h=False, sym_v=False, font_4x=None, target_stem=None):
+    """Render a single 1-bit monochrome glyph in DB48X mirrored-X sparse bit packing.
+
+    When ``font_4x`` and ``target_stem`` are provided, sweeps 4x subpixel X phases
+    and gentle threshold adjustments to snap every vertical stem uniformly to
+    ``target_stem`` pixels (preventing e.g. 3px 'H'/'d'/'n' stems beside 2px letters)
+    and enforces symmetry via exact half-mirroring without grayscale-blend bloating.
+    """
     if ch == " ":
         return 0, max(0, target_baseline - 1), 1, 1, fixed_adv, b"\x00"
 
-    # Measure using anchor="ls" (left-baseline) on a generous grayscale canvas,
-    # optionally symmetrizing in grayscale BEFORE thresholding for exact pixel symmetry.
+    if font_4x is not None and target_stem is not None and (ch.isalnum() or ch in "?!#$%&@"):
+        S = 4
+        cw = max(80, fixed_adv * 4) * S
+        ch_box = max(80, font_height * 3) * S
+        ox = (cw // 3) // S * S
+        oy = (ch_box // 2) // S * S
+
+        big = Image.new("L", (cw, ch_box), 0)
+        ImageDraw.Draw(big).text((ox, oy), ch, font=font_4x, fill=255, anchor="ls")
+        if not big.getbbox():
+            return 0, max(0, target_baseline - 1), 1, 1, fixed_adv, b"\x00"
+
+        # Reference vertical bounds at neutral phase & threshold to keep baseline/cap height steady
+        ref_small = big.resize((cw // S, ch_box // S), Image.Resampling.BOX)
+        ref_bb = ref_small.point(lambda p: 255 if p >= threshold else 0, mode="1").getbbox()
+        ref_h = (ref_bb[3] - ref_bb[1]) if ref_bb else None
+
+        best = None
+        max_w = target_stem + 2
+        for dt in (0, -8, 8, -16, 16, -24, 24, -32, 32):
+            thr = max(48, min(224, threshold + dt))
+            for dx in range(S):
+                shifted = Image.new("L", (cw, ch_box), 0)
+                shifted.paste(big, (dx, 0))
+                small = shifted.resize((cw // S, ch_box // S), Image.Resampling.BOX)
+                b1 = small.point(lambda p: 255 if p >= thr else 0, mode="1")
+                sbb = b1.getbbox()
+                if not sbb:
+                    continue
+                x0, y0, x1, y1 = sbb
+                w = x1 - x0
+                gh = y1 - y0
+                px = b1.load()
+                grid = [[1 if px[x0 + c, y0 + r] else 0 for c in range(w)] for r in range(gh)]
+                if sym_h and w > 1:
+                    for r in range(gh):
+                        for c in range(w // 2):
+                            grid[r][w - 1 - c] = grid[r][c]
+                if sym_v and gh > 1:
+                    for r in range(gh // 2):
+                        grid[gh - 1 - r] = grid[r][:]
+
+                runs = _measure_stems(grid, max_w)
+                if not runs:
+                    continue
+                # Heavy penalty for any stem differing from target_stem, plus left-vs-right asymmetry
+                off_mean = sum(abs(r - target_stem) for r in runs) / len(runs)
+                off_frac = sum(1 for r in runs if r != target_stem) / len(runs)
+                thin_pen = sum(1 for r in runs if r < target_stem) / len(runs)
+                asym = _stem_asymmetry(grid, max_w)
+                h_pen = abs(gh - ref_h) * 3.0 if ref_h else 0.0
+                score = off_mean * 12.0 + off_frac * 6.0 + thin_pen * 8.0 + asym * 10.0 + h_pen + abs(dt) * 0.04
+                if best is None or score < best[0]:
+                    best = (score, x0, y0, w, gh, grid)
+
+        if best is not None:
+            _, x0, y0, w, gh, grid = best
+            gx = x0 - (ox // S)
+            gy = target_baseline + (y0 - (oy // S))
+            if gy < 0:
+                clip = -gy
+                grid = grid[clip:]
+                gh = len(grid)
+                gy = 0
+            if gy + gh > font_height + 2:
+                gh = max(1, font_height + 2 - gy)
+                grid = grid[:gh]
+            bits = pack_grid(grid)
+            adv = fixed_adv
+            if w >= adv:
+                adv = w + 2
+                gx = 1
+            elif center_x:
+                gx = (adv - w) // 2
+            else:
+                if gx < 0:
+                    gx = 0
+                if gx + w > adv:
+                    gx = adv - w
+            return gx, gy, w, gh, adv, bits
+
+    # Fallback path for punctuation / non-alphanumeric glyphs
     cw = max(80, fixed_adv * 4)
     ch_box = max(80, font_height * 3)
     ox = cw // 3
@@ -187,18 +321,6 @@ def render_glyph(font, ch, target_baseline, font_height, fixed_adv, threshold=13
     if not raw_bbox:
         return 0, max(0, target_baseline - 1), 1, 1, fixed_adv, b"\x00"
 
-    if sym_h or sym_v:
-        x0, y0, x1, y1 = raw_bbox
-        crop = gray.crop((x0, y0, x1, y1))
-        if sym_h:
-            flip = crop.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-            crop = Image.blend(crop, flip, 0.5)
-        if sym_v:
-            flip = crop.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-            crop = Image.blend(crop, flip, 0.5)
-        gray = Image.new("L", (cw, ch_box), 0)
-        gray.paste(crop, (x0, y0))
-
     img = gray.point(lambda p: 255 if p >= threshold else 0, mode="1")
     bbox = img.getbbox()
     if not bbox:
@@ -207,26 +329,28 @@ def render_glyph(font, ch, target_baseline, font_height, fixed_adv, threshold=13
     x0, y0, x1, y1 = bbox
     w = x1 - x0
     gh = y1 - y0
+    px = img.load()
+    grid = [[1 if px[x0 + c, y0 + r] else 0 for c in range(w)] for r in range(gh)]
+    if sym_h and w > 1:
+        for r in range(gh):
+            for c in range(w // 2):
+                grid[r][w - 1 - c] = grid[r][c]
+    if sym_v and gh > 1:
+        for r in range(gh // 2):
+            grid[gh - 1 - r] = grid[r][:]
+
     gx = x0 - ox
     gy = target_baseline + (y0 - oy)
     if gy < 0:
         clip = -gy
-        y0 += clip
-        gh -= clip
+        grid = grid[clip:]
+        gh = len(grid)
         gy = 0
     if gy + gh > font_height + 2:
         gh = max(1, font_height + 2 - gy)
+        grid = grid[:gh]
 
-    # Pack bits in DB48X mirrored-X order: dbo = y * w + (w - 1 - x)
-    nbytes = (w * gh + 7) // 8
-    bits = bytearray(nbytes)
-    px = img.load()
-    for yy in range(gh):
-        for xx in range(w):
-            if px[x0 + xx, y0 + yy]:
-                dbo = yy * w + (w - 1 - xx)
-                bits[dbo >> 3] |= 1 << (dbo & 7)
-
+    bits = pack_grid(grid)
     adv = fixed_adv
     if w >= adv:
         adv = w + 2
@@ -239,7 +363,7 @@ def render_glyph(font, ch, target_baseline, font_height, fixed_adv, threshold=13
         if gx + w > adv:
             gx = adv - w
 
-    return gx, gy, w, gh, adv, bytes(bits)
+    return gx, gy, w, gh, adv, bits
 
 
 def unpack_grid(w, gh, bits):
@@ -556,7 +680,8 @@ def pack_ascii_bitmap(rows, target_baseline, fixed_adv):
     return gx, gy, w, gh, adv, bytes(bits)
 
 
-def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, threshold, fixed_adv, bold_chars):
+def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, threshold, fixed_adv,
+               bold_chars, text_stem, digit_stem):
     rel = os.path.relpath(cc_path, "db48x")
     base_text = subprocess.check_output(["git", "-C", "db48x", "show", f"upstream/stable:{rel}"], text=True)
     font_name, height, ranges, tail = parse_sparse_cc(base_text)
@@ -571,14 +696,20 @@ def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, threshold,
 
     f_text = make_font(ttf_path, px_size, text_weight)
     f_bold = make_font(ttf_path, px_size, digit_weight)
+    f_text_4x = make_font(ttf_path, px_size * 4, text_weight)
+    f_bold_4x = make_font(ttf_path, px_size * 4, digit_weight)
     # Render all 10 digits with identical size/weight/threshold for 10/10 stroke uniformity
     widths = []
     for dch in "0123456789":
-        _, _, w, gh, _, _ = render_glyph(f_bold, dch, baseline, height, fixed_adv, threshold, center_x=True)
+        _, _, w, gh, _, _ = render_glyph(
+            f_bold, dch, baseline, height, fixed_adv, threshold,
+            center_x=True, font_4x=f_bold_4x, target_stem=digit_stem
+        )
         widths.append((w, gh))
     print(
-        f"{font_name:11s}: H={height} base={baseline} px={px_size} wt={digit_weight} thr={threshold} "
-        f"adv={fixed_adv} digit_w={min(x[0] for x in widths)}..{max(x[0] for x in widths)} "
+        f"{font_name:11s}: H={height} base={baseline} px={px_size} wt={text_weight}/{digit_weight} "
+        f"stem={text_stem}/{digit_stem} thr={threshold} adv={fixed_adv} "
+        f"digit_w={min(x[0] for x in widths)}..{max(x[0] for x in widths)} "
         f"digit_h={set(x[1] for x in widths)}"
     )
 
@@ -618,7 +749,10 @@ def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, threshold,
             by_cp[cp] = g
             if 0x20 <= cp <= 0x7E:
                 ch = chr(cp)
-                use_font = f_bold if ch in bold_chars else f_text
+                is_bold = ch in bold_chars
+                use_font = f_bold if is_bold else f_text
+                use_font_4x = f_bold_4x if is_bold else f_text_4x
+                use_stem = digit_stem if is_bold else text_stem
                 # Slightly tighter space for clean 3-digit grouping
                 adv = max(4, int(round(fixed_adv * 0.55))) if ch == " " else fixed_adv
                 is_digit = "0" <= ch <= "9"
@@ -629,7 +763,8 @@ def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, threshold,
                     sv = ch in SYM_V_ASCII
                     gx, gy, w, gh, a, bits = render_glyph(
                         use_font, ch, baseline, height, adv, threshold=threshold,
-                        center_x=(is_digit or sh), sym_h=sh, sym_v=sv
+                        center_x=(is_digit or sh), sym_h=sh, sym_v=sv,
+                        font_4x=use_font_4x, target_stem=use_stem
                     )
                 g[1], g[2], g[3], g[4], g[5], g[6] = gx, gy, w, gh, a, bits
 
@@ -662,16 +797,18 @@ def main():
     args = ap.parse_args()
 
     bold_nums = set("0123456789.,")
-    # Quantitative 10/10 uniform-stroke sweet spots (zero stem/bar deviation across 0-9):
-    # (cc_path, px_size, text_weight, digit_weight, threshold, fixed_adv, bold_chars)
+    # Quantitative uniform-stem specs (4x subpixel phase-locked to target integer stem):
+    # - HelpFont (16px) & ReducedFont (22px): uniform 2px stems across ALL letters & digits (prose/menus/about)
+    # - StackFont (30px): crisp 3px letters + bold 4px stack digits
+    # - EditorFont (44px): crisp 4px letters + bold 5px digits
     specs = [
-        ("db48x/fonts/HelpFont.cc",    16, 560, 560, 128, 10, bold_nums),
-        ("db48x/fonts/ReducedFont.cc", 22, 520, 600, 128, 14, bold_nums),
-        ("db48x/fonts/StackFont.cc",   30, 460, 620, 144, 19, bold_nums),
-        ("db48x/fonts/EditorFont.cc",  44, 460, 560, 144, 27, bold_nums),
+        ("db48x/fonts/HelpFont.cc",    16, 560, 560, 128, 10, set(),     2, 2),
+        ("db48x/fonts/ReducedFont.cc", 22, 460, 460, 136, 14, set(),     2, 2),
+        ("db48x/fonts/StackFont.cc",   30, 500, 620, 140, 19, bold_nums, 3, 4),
+        ("db48x/fonts/EditorFont.cc",  44, 480, 580, 140, 27, bold_nums, 4, 5),
     ]
-    for path, px, tw, dw, thr, adv, bc in specs:
-        patch_file(path, args.ttf, px, tw, dw, thr, adv, bc)
+    for path, px, tw, dw, thr, adv, bc, ts, ds in specs:
+        patch_file(path, args.ttf, px, tw, dw, thr, adv, bc, ts, ds)
 
 
 if __name__ == "__main__":
