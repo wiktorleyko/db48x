@@ -409,7 +409,11 @@ bool dense_font::glyph(unicode codepoint, glyph_info &g) const
     g.by      = data->y;
     g.bw      = width;
     g.bh      = height;
+#ifdef DM48
+    g.x       = data->advance > data->w ? (data->advance - data->w) / 2 : 0;
+#else
     g.x       = 0;
+#endif
     g.y       = 0;
     g.w       = data->w;
     g.h       = height;

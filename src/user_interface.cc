@@ -2808,7 +2808,11 @@ bool user_interface::draw_cursor(int show, uint ncursor)
 
     Screen.clip(0, ytop, LCD_W, ybot);
     bool spaces = false;
+#ifdef DM48
+    while (x <= cx + csrw + 3)
+#else
     while (x <= cx + csrw + 1)
+#endif
     {
         unicode cchar  = p < last ? utf8_codepoint(p) : ' ';
         if (cchar == '\n')
@@ -2839,8 +2843,6 @@ bool user_interface::draw_cursor(int show, uint ncursor)
     {
         coord csrx = cx;
         coord csry = cy + (ch - csrh)/2;
-        Screen.invert(csrx, cy, csrx+1, cy + ch - 1);
-        rect  r(csrx, csry - 1, csrx+csrw, csry + csrh);
         pattern border = alpha
             ? Settings.CursorAlphaBorder()
             : Settings.CursorBorder();
@@ -2850,11 +2852,23 @@ bool user_interface::draw_cursor(int show, uint ncursor)
         pattern fg = alpha
             ? Settings.CursorAlphaForeground()
             : Settings.CursorForeground();
+#ifdef DM48
+        Screen.fill(csrx, cy, csrx + 1, cy + ch - 1, border);
+        rect  r(csrx, csry - 1, csrx + csrw + 2, csry + csrh);
+        Screen.fill(r, border);
+        r.inset(1, 1);
+        Screen.fill(r, bg);
+        Screen.glyph(csrx + 1, csry, cursorChar, cursorFont, fg);
+        draw_dirty(csrx, cy, csrx + csrw + 2, cy + ch - 1);
+#else
+        Screen.invert(csrx, cy, csrx+1, cy + ch - 1);
+        rect  r(csrx, csry - 1, csrx+csrw, csry + csrh);
         Screen.fill(r, border);
         r.inset(1,1);
         Screen.fill(r, bg);
         Screen.glyph(csrx, csry, cursorChar, cursorFont, fg);
         draw_dirty(r);
+#endif
     }
 
     Screen.clip(clip);
