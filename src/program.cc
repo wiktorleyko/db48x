@@ -305,6 +305,10 @@ bool program::low_battery()
     if (now - last_power_check >= Settings.BatteryRefresh())
         read_battery();
     uint vlow = Settings.MinimumBatteryVoltage();
+#ifdef DM48
+    if (on_usb)
+        return false;
+#endif
     return !animated() &&
         (battery_low || battery_voltage < vlow || power_voltage < vlow);
 }

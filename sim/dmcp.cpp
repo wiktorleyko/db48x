@@ -147,11 +147,17 @@ uint32_t read_power_voltage()
 //   Return the current battery voltage in millivolts
 // ----------------------------------------------------------------------------
 {
+#ifdef DM48
+    if (tests::running)
+        return 3900;
+    return ui_battery();
+#else
     const uint vmax = 3000;
     const uint vmin = 2600;
     if (tests::running)
         return 2777;
     return ui_battery() * (vmax - vmin) / 1000 + vmin;
+#endif
 }
 
 
@@ -169,7 +175,11 @@ int get_lowbat_state()
 //   Return true if the battery voltage is critically low
 // ----------------------------------------------------------------------------
 {
+#ifdef DM48
+    const uint vlow = 3100;
+#else
     const uint vlow = 2450;
+#endif
     return read_power_voltage() < vlow;
 }
 

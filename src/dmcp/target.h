@@ -216,6 +216,10 @@ uint compatible_key_plane(uint keyid);
 //
 // ============================================================================
 
+#ifdef DM48
+#define BATTERY_VMAX    4200    // Single-cell LiPo full charge (mV)
+#else
 #define BATTERY_VMAX    3000    // Max battery on display
+#endif
 
 #endif // TARGET_DM42_H
