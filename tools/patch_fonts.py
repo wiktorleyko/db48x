@@ -225,6 +225,167 @@ def render_glyph(font, ch, target_baseline, font_height, fixed_adv, threshold=13
     return gx, gy, w, gh, adv, bytes(bits)
 
 
+# Hand-tuned 8x12 pixel-grid SF-Mono-style digits for HelpFont (12px cap height):
+# eliminates 1px diagonal pinches on 4/6/7/9 and locks 2px strokes across all 0-9.
+HELP_DIGITS_8X12 = {
+    "0": [
+        "..####..",
+        ".######.",
+        "##....##",
+        "##...###",
+        "##..####",
+        "##.#####",
+        "#####.##",
+        "####..##",
+        "###...##",
+        "##....##",
+        ".######.",
+        "..####..",
+    ],
+    "1": [
+        "..###...",
+        ".####...",
+        "##.##...",
+        "#..##...",
+        "...##...",
+        "...##...",
+        "...##...",
+        "...##...",
+        "...##...",
+        "...##...",
+        "########",
+        "########",
+    ],
+    "2": [
+        "..####..",
+        ".######.",
+        "##....##",
+        "##....##",
+        "......##",
+        ".....##.",
+        "....##..",
+        "...##...",
+        "..##....",
+        ".##.....",
+        "########",
+        "########",
+    ],
+    "3": [
+        ".#####..",
+        "#######.",
+        "##....##",
+        "......##",
+        ".....##.",
+        "...###..",
+        ".....##.",
+        "......##",
+        "......##",
+        "##....##",
+        "#######.",
+        ".#####..",
+    ],
+    "4": [
+        "...##...",
+        "...##...",
+        "..###...",
+        "..##....",
+        ".##..##.",
+        ".##..##.",
+        "##...##.",
+        "##...##.",
+        "########",
+        "########",
+        ".....##.",
+        ".....##.",
+    ],
+    "5": [
+        ".#######",
+        ".#######",
+        ".##.....",
+        ".##.....",
+        ".#####..",
+        ".######.",
+        "......##",
+        "......##",
+        "......##",
+        "##....##",
+        ".######.",
+        "..####..",
+    ],
+    "6": [
+        "....##..",
+        "...##...",
+        "..##....",
+        ".##.....",
+        ".#####..",
+        "#######.",
+        "##....##",
+        "##....##",
+        "##....##",
+        "##....##",
+        ".######.",
+        "..####..",
+    ],
+    "7": [
+        "########",
+        "########",
+        "......##",
+        ".....##.",
+        ".....##.",
+        "....##..",
+        "....##..",
+        "...##...",
+        "...##...",
+        "..##....",
+        "..##....",
+        ".##.....",
+    ],
+    "8": [
+        "..####..",
+        ".######.",
+        "##....##",
+        "##....##",
+        ".##..##.",
+        "..####..",
+        ".######.",
+        "##....##",
+        "##....##",
+        "##....##",
+        ".######.",
+        "..####..",
+    ],
+    "9": [
+        "..####..",
+        ".######.",
+        "##....##",
+        "##....##",
+        "##....##",
+        "##....##",
+        ".#######",
+        "..#####.",
+        ".....##.",
+        "....##..",
+        "...##...",
+        "..##....",
+    ],
+}
+
+
+def pack_ascii_bitmap(rows, target_baseline, fixed_adv):
+    gh = len(rows)
+    w = len(rows[0])
+    gy = target_baseline - gh
+    gx = (fixed_adv - w) // 2
+    nbytes = (w * gh + 7) // 8
+    bits = bytearray(nbytes)
+    for yy, row in enumerate(rows):
+        for xx, ch in enumerate(row):
+            if ch == "#":
+                dbo = yy * w + (w - 1 - xx)
+                bits[dbo >> 3] |= 1 << (dbo & 7)
+    return gx, gy, w, gh, fixed_adv, bytes(bits)
+
+
 def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, threshold, fixed_adv, bold_chars):
     rel = os.path.relpath(cc_path, "db48x")
     base_text = subprocess.check_output(["git", "-C", "db48x", "show", f"upstream/stable:{rel}"], text=True)
@@ -260,9 +421,12 @@ def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, threshold,
                 # Slightly tighter space for clean 3-digit grouping
                 adv = max(4, int(round(fixed_adv * 0.55))) if ch == " " else fixed_adv
                 is_digit = "0" <= ch <= "9"
-                gx, gy, w, gh, a, bits = render_glyph(
-                    use_font, ch, baseline, height, adv, threshold=threshold, center_x=is_digit
-                )
+                if font_name == "HelpFont" and ch in HELP_DIGITS_8X12:
+                    gx, gy, w, gh, a, bits = pack_ascii_bitmap(HELP_DIGITS_8X12[ch], baseline, adv)
+                else:
+                    gx, gy, w, gh, a, bits = render_glyph(
+                        use_font, ch, baseline, height, adv, threshold=threshold, center_x=is_digit
+                    )
                 g[1], g[2], g[3], g[4], g[5], g[6] = gx, gy, w, gh, a, bits
 
     out = emit_sparse_cc(font_name, os.path.basename(ttf_path), height, ranges, tail)
