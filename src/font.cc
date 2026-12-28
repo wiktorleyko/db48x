@@ -305,12 +305,40 @@ bool sparse_font::glyph(unicode codepoint, glyph_info &g) const
             fuint w = leb128<fuint>(p);
             fuint h = leb128<fuint>(p);
             fuint a = leb128<fuint>(p);
+#ifdef DM48
+            const fuint sb = height >= 45 ? 2 : 1;
+            if (cp >= '0' && cp <= '9')
+            {
+                if (cp == '0')
+                    digitWidth = w + 2 * sb;
+                if (fixed)
+                {
+                    fuint fw = digitWidth > w + 2 * sb ? digitWidth : w + 2 * sb;
+                    a = fw;
+                    x = (fint) ((a - w) / 2);
+                }
+                else
+                {
+                    x = (fint) sb;
+                    a = w + 2 * sb;
+                }
+            }
+            else if (((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')) &&
+                     a >= w + 2)
+            {
+                // Center lopsided glyphs (e.g. R/l left=2 right=0, S/W left=0 right=2)
+                x = (fint) ((a - w) / 2);
+            }
+            if (cp == codepoint)
+                data = FontCache.insert(this, codepoint, p, x, y, w, h, a);
+#else
             if (fixed && cp >= '1' && cp <= '9')
                 a = digitWidth;
             if (cp == codepoint)
                 data = FontCache.insert(this, codepoint, p, x, y, w, h, a);
             else if (fixed && cp == '0')
                 digitWidth = a;
+#endif
 
             size_t sparseBitmapBits = w * h;
             size_t sparseBitmapBytes = (sparseBitmapBits + 7) / 8;
