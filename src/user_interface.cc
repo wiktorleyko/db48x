@@ -1819,7 +1819,10 @@ bool user_interface::draw_menus()
                                               : font->width(marker));
                             mkx            = alignLeft ? x - mw / 2 + 2
                                                        : x + mw / 2 - mkw - 2;
-                            mcw -= mkw;
+                            // Folder dog-ear (◥) only clips the top-right corner, not a full
+                            // glyph width, so 5-character labels (e.g. Stack, Debug) fit without
+                            // triggering marquee scrolling.
+                            mcw -= (marker == U'◥' ? 6 : mkw);
                             if (alignLeft)
                                 trect.x1 += mkw;
                             else if (marker != U'◥')
@@ -1840,6 +1843,8 @@ bool user_interface::draw_menus()
                 else
                 {
                     x = (mrect.x1 + mrect.x2 - tw) / 2;
+                    if (marker == U'◥' && tw + 10 >= mcw && x > mrect.x1 + 1)
+                        x -= 2;
                 }
                 coord ty = mrect.y1 - 1;
                 x = Screen.text(x, ty, label, len, font, color);
