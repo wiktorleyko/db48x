@@ -583,7 +583,7 @@ def patch_file(cc_path, ttf_path, px_size, text_weight, digit_weight, threshold,
     )
 
     # Exact symmetry rules across all 4 font sizes:
-    SYM_H_ASCII = set("AHIMOTUVWXYiovwx8^|!:.+-=_*\"'")
+    SYM_H_ASCII = set("AHIMOTUVWXYovwx8^|:.+-=_*\"'")
     SYM_V_ASCII = set("HIOX([{<+-=|:*")
     # Horizontal mirror pairs (primary -> mirrored partner)
     H_PAIRS = [
