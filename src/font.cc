@@ -272,7 +272,7 @@ bool sparse_font::glyph(unicode codepoint, glyph_info &g) const
     byte_p            p      = payload();
     size_t UNUSED     size   = leb128<size_t>(p);
     fuint             height = leb128<fuint>(p);
-    bool              fixed  = (codepoint <= '9' && codepoint > '0' &&
+    bool              fixed  = (codepoint <= '9' && codepoint >= '0' &&
                                 Settings.FixedWidthDigits());
     fuint             digitWidth = 0;
 
@@ -310,12 +310,16 @@ bool sparse_font::glyph(unicode codepoint, glyph_info &g) const
             if (cp >= '0' && cp <= '9')
             {
                 if (cp == '0')
-                    digitWidth = w + 2 * sb;
+                    digitWidth = w + 3 * sb; /* fits widest digit ('4') with sb each side */
                 if (fixed)
                 {
-                    fuint fw = digitWidth > w + 2 * sb ? digitWidth : w + 2 * sb;
-                    a = fw;
+                    a = digitWidth;
                     x = (fint) ((a - w) / 2);
+                }
+                else if (cp == '1')
+                {
+                    x = (fint) sb;
+                    a = w + 3 * sb; /* slightly wider '1' with extra right clearance */
                 }
                 else
                 {
@@ -395,7 +399,7 @@ bool dense_font::glyph(unicode codepoint, glyph_info &g) const
     fuint             height     = leb128<fuint>(p);
     fuint             width      = leb128<fuint>(p);
     byte_p            bitmap     = p;
-    bool              fixed  = (codepoint <= '9' && codepoint > '0' &&
+    bool              fixed  = (codepoint <= '9' && codepoint >= '0' &&
                                 Settings.FixedWidthDigits());
     fuint             digitWidth = 0;
 
