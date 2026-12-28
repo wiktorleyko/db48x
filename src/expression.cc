@@ -1846,12 +1846,67 @@ grob_p expression::ratio(grapher &g, grob_g num, grob_g den)
     pixsize gw = nw > dw ? nw : dw;
     pixsize gh = nh + dh + 2 + lh;
 
+    grob::surface ns = num->pixels();
+    grob::surface ds = den->pixels();
+#ifdef DM48
+    // Trim numerator and denominator to their actual ink bounds so the fraction
+    // bar sits with identical vertical padding above and below, and both are
+    // horizontally centered by ink rather than font sidebearings.
+    grob_g bgprobe = g.grob(1, 1);
+    auto   ink_box = [](const grob::surface &s, pixsize sw, pixsize sh,
+                        uint bgv, pixsize &l, pixsize &t, pixsize &r, pixsize &b) {
+        l = sw; t = sh; r = 0; b = 0;
+        for (pixsize y = 0; y < sh; y++)
+            for (pixsize x = 0; x < sw; x++)
+                if (s.pixel_color(coord(x), coord(y)).value != bgv)
+                {
+                    if (x < l) l = x;
+                    if (x > r) r = x;
+                    if (y < t) t = y;
+                    if (y > b) b = y;
+                }
+        if (l > r || t > b) { l = 0; t = 0; r = sw - 1; b = sh - 1; }
+    };
+    uint bgv = 0;
+    if (bgprobe)
+    {
+        grob::surface ps = bgprobe->pixels();
+        ps.fill(0, 0, 0, 0, g.background);
+        bgv = ps.pixel_color(0, 0).value;
+    }
+    pixsize nl, nt, nr, nb, dl, dt, dr, db;
+    ink_box(ns, nw, nh, bgv, nl, nt, nr, nb);
+    ink_box(ds, dw, dh, bgv, dl, dt, dr, db);
+    pixsize niw     = nr - nl + 1;
+    pixsize nih     = nb - nt + 1;
+    pixsize diw     = dr - dl + 1;
+    pixsize dih     = db - dt + 1;
+    pixsize bar_pad = 2;
+    pixsize vpad    = (nih + dih >= 40) ? 4 : 3;
+    lh              = (nih + dih >= 28) ? 2 : 1;
+    gw              = (niw > diw ? niw : diw) + 2 * bar_pad;
+    pixsize bar_y   = 1 + nih + vpad;
+    pixsize den_y   = bar_y + lh + vpad;
+    gh              = den_y + dih + 1;
+
+    grob_g result = g.grob(gw, gh);
+    if (!result)
+        return nullptr;
+    grob::surface rs = result->pixels();
+    rs.fill(0, 0, gw - 1, gh - 1, g.background);
+    coord nx = coord((gw - niw) / 2);
+    coord dx = coord((gw - diw) / 2);
+    rs.copy(ns, rect(nx, 1, nx + coord(niw) - 1, coord(nih)), point(coord(nl), coord(nt)));
+    rs.fill(0, coord(bar_y), coord(gw) - 1, coord(bar_y + lh) - 1, g.foreground);
+    rs.copy(ds, rect(dx, coord(den_y), dx + coord(diw) - 1, coord(den_y + dih) - 1),
+            point(coord(dl), coord(dt)));
+    g.voffset = coord(bar_y) + coord(lh) / 2 - coord(gh) / 2;
+    return result;
+#else
     grob_g  result = g.grob(gw, gh);
     if (!result)
         return nullptr;
 
-    grob::surface ns = num->pixels();
-    grob::surface ds = den->pixels();
     grob::surface rs = result->pixels();
 
     rs.fill(0, 0, gw, gh, g.background);
@@ -1862,6 +1917,7 @@ grob_p expression::ratio(grapher &g, grob_g num, grob_g den)
     g.voffset = 1 + coord(nh) + coord(lh) / 2 - coord(gh) / 2;
 
     return result;
+#endif
 }
 
 
