@@ -341,6 +341,69 @@ object_p symbol::library_lookup() const
 }
 
 
+#ifdef DM48
+static grob_p slanted_graph(symbol_p o, grapher &g)
+// ----------------------------------------------------------------------------
+//   Draw a name with the slanted letters of the font, evenly spaced
+// ----------------------------------------------------------------------------
+//   Returns null if the font has none, or if the name does not fit on a line
+{
+    renderer         r(g.expression, !g.stack, g.stack, true, true);
+    size_t           sz    = o->render(r);
+    gcutf8           txt   = r.text();
+    font_p           font  = Settings.font(g.font);
+    int              fh    = font->height();
+    int              width = 0;
+    int              lean  = 0;
+    unicode          last  = 0;
+    font::glyph_info gi;
+    if (!sz || !font->glyph(font::slanted('H'), gi))
+        return nullptr;
+
+    for (size_t i = 0; i < sz; i = utf8_next(txt, i, sz))
+    {
+        unicode cp = utf8_codepoint(txt + i);
+        if (cp == '\n' || cp == '\t')
+            return nullptr;
+        if (last)
+            width += font->kerning(last, cp);
+        if (font->glyph(font::slanted(cp), gi))
+            lean = std::max(lean, width + gi.x + gi.w);
+        width += font->width(cp);
+        last = cp;
+    }
+
+    // Descenders lean to the left of the first letter
+    int left = 0;
+    if (font->glyph(font::slanted(utf8_codepoint(txt)), gi))
+        left = std::max(0, -gi.x);
+    width = left + std::max(width, lean + 1);
+    if (width >= int(g.maxw))
+        return nullptr;
+
+    grob_g result = g.grob(width, fh);
+    if (!result)
+        return nullptr;
+
+    // Draw the ink only, since the cells of two letters may overlap
+    grob::surface s = result->pixels();
+    coord         x = left;
+    s.fill(0, 0, width - 1, fh - 1, g.background);
+    last = 0;
+    for (size_t i = 0; i < sz; i = utf8_next(txt, i, sz))
+    {
+        unicode cp = utf8_codepoint(txt + i);
+        unicode sl = font::slanted(cp);
+        if (last)
+            x += font->kerning(last, cp);
+        x = s.glyph(x, 0, font->glyph(sl, gi) ? sl : cp, font, g.foreground);
+        last = cp;
+    }
+    return result;
+}
+#endif // DM48
+
+
 GRAPH_BODY(symbol)
 // ----------------------------------------------------------------------------
 //   Render the symbol as italics
@@ -349,6 +412,13 @@ GRAPH_BODY(symbol)
     using pixsize = grob::pixsize;
 
     save<bool> su(unambiguous, true);
+#ifdef DM48
+    symbol_g name = o;
+    if (!unit::mode)
+        if (grob_p slanted = slanted_graph(name, g))
+            return slanted;
+    o = name;
+#endif // DM48
     grob_g sym = object::do_graph(o, g);
     if (!sym || unit::mode)
         return sym;

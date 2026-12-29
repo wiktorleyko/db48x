@@ -92,6 +92,10 @@ struct font : object
         return 0;
     }
     fuint height() const;
+#ifdef DM48
+    fint  kerning(unicode left, unicode right) const;
+    static unicode slanted(unicode cp) { return cp < 0x600 ? 0xE000 + cp : 0; }
+#endif // DM48
 
     static void clear_cache();
 

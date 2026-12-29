@@ -1847,7 +1847,25 @@ bool user_interface::draw_menus()
                         x -= 2;
                 }
                 coord ty = mrect.y1 - 1;
+#ifdef DM48
+                // Accented capitals would touch the frame: move them down
+                int  top    = font->height();
+                int  bottom = 0;
+                utf8 end    = label + len;
+                for (utf8 p = label; p < end; p = utf8_next(p))
+                {
+                    font::glyph_info g;
+                    if (font->glyph(utf8_codepoint(p), g) && g.h > 1)
+                    {
+                        top = min(top, int(g.y));
+                        bottom = max(bottom, int(g.y) + int(g.h));
+                    }
+                }
+                int down = max(0, min(3 - top, 20 - bottom));
+                x = Screen.text(x, ty + down, label, len, font, color);
+#else
                 x = Screen.text(x, ty, label, len, font, color);
+#endif
                 if (marker)
                 {
                     Screen.clip(mrect);

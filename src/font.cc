@@ -108,14 +108,15 @@ void font_defaults()
 
 #ifdef DM48
     ErrorFont        = HelpFont;
+    HelpCodeFont     = HelpFont;
 #else
     ErrorFont        = SkrMono13x18;
+    HelpCodeFont     = LibMonoFont11x18;
 #endif
     MenuFont         = HelpFont;
 
     HelpBoldFont     = HelpFont;
     HelpItalicFont   = HelpFont;
-    HelpCodeFont     = LibMonoFont11x18;
     HelpTitleFont    = StackFont;
     HelpSubTitleFont = ReducedFont;
 }
@@ -581,6 +582,122 @@ bool dmcp_font::glyph(unicode utf8cp, glyph_info &g) const
 
     return true;
 }
+
+
+#ifdef DM48
+// ============================================================================
+//
+//   Kerning
+//
+// ============================================================================
+
+struct glyph_side
+// ----------------------------------------------------------------------------
+//   White between a glyph's ink and one side of its cell, for each row
+// ----------------------------------------------------------------------------
+{
+    enum { ROWS = 64, BLANK = 1000 };
+
+    glyph_side(font_p f, unicode codepoint, bool right)
+    {
+        for (int row = 0; row < ROWS; row++)
+            white[row] = BLANK;
+        valid = f->glyph(codepoint, g);
+        if (!valid)
+            return;
+
+        // In a sparse font, the first bit of a row is its rightmost pixel
+        int bearing = right ? g.advance - g.x - g.w : g.x;
+        for (int y = 0; y < g.h; y++)
+        {
+            int row = g.y + y;
+            if (row < 0 || row >= ROWS)
+                continue;
+            for (int x = 0; x < g.w; x++)
+            {
+                uint bit = y * g.w + (right ? x : g.w - 1 - x);
+                if (g.bitmap[bit / 8] & (1 << bit % 8))
+                {
+                    white[row] = bearing + x;
+                    break;
+                }
+            }
+        }
+    }
+
+    int top() const             { return g.y; }
+    int bottom() const          { return g.y + g.h; }
+
+    font::glyph_info g;
+    int16_t          white[ROWS];
+    bool             valid;
+};
+
+
+static int nearest_ink(const glyph_side &l, const glyph_side &r, int &rows)
+// ----------------------------------------------------------------------------
+//   Smallest white between two characters, and how many rows have it
+// ----------------------------------------------------------------------------
+//   This also looks one row up and down so that corners do not touch
+{
+    const int ROWS    = glyph_side::ROWS;
+    int       nearest = 2 * glyph_side::BLANK;
+    rows = 0;
+    for (int y = 0; y < ROWS; y++)
+    {
+        int white = r.white[y];
+        if (y > 0)
+            white = std::min(white, int(r.white[y - 1]));
+        if (y + 1 < ROWS)
+            white = std::min(white, int(r.white[y + 1]));
+        white += l.white[y];
+        if (white < nearest)
+        {
+            nearest = white;
+            rows = 0;
+        }
+        rows += white == nearest;
+    }
+    return nearest;
+}
+
+
+font::fint font::kerning(unicode left, unicode right) const
+// ----------------------------------------------------------------------------
+//   Pixels to add between two characters so that all gaps look the same
+// ----------------------------------------------------------------------------
+//   The gap between two H is the reference. Letters that only come close at a
+//   point, like P and A or B and C, look right a third closer than that.
+{
+    glyph_info h;
+    if (type() != ID_sparse_font || !glyph('H', h))
+        return 0;
+    glyph_side l(this, left, true);
+    glyph_side r(this, right, false);
+    if (!l.valid || !r.valid)
+        return 0;
+
+    // Leave signs, subscripts and exponents where they are
+    int top    = std::max(int(h.y), std::max(l.top(), r.top()));
+    int bottom = std::min(int(h.y + h.h), std::min(l.bottom(), r.bottom()));
+    if (2 * (bottom - top) < h.h)
+        return 0;
+
+    int  rows    = 0;
+    int  nearest = nearest_ink(l, r, rows);
+    int  gap     = h.advance - h.w;
+    bool point   = 3 * rows <= h.h;
+    int  want    = point ? gap - gap / 3 : gap;
+    int  kern    = std::max(-(gap + gap / 4), std::min(1, want - nearest));
+
+    // Slanted letters can come closer than the upright ones
+    glyph_side sl(this, slanted(left), true);
+    glyph_side sr(this, slanted(right), false);
+    if (sl.valid && sr.valid)
+        kern = std::max(kern, gap / 2 - nearest_ink(sl, sr, rows));
+    return kern;
+}
+#endif // DM48
 
 
 void font::clear_cache()

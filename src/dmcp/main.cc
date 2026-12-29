@@ -115,7 +115,9 @@ void mark_dirty(uint row)
         else if (!lcd_buffer[52 * row - 2])
         {
             lcd_buffer[52 * row - 2] = 1;
+#ifndef DM48                    // DM48 compares lines, this would flip a pixel
             lcd_buffer[52 * row] ^= 1;
+#endif // DM48
             if (row_min > row)
                 row_min = row;
             if (row_max < row)
