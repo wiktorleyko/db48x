@@ -4670,6 +4670,9 @@ static algebraic_p derivative_funcall_build(funcall_p src, funcall_p repl)
         if (!arg)
             return nullptr;
 
+        // Move to next argument now, since `si` is not valid after a GC
+        sp += si->size();
+
         // Function name for the partial term
         symbol_g st = sd;
         if (sn != 2)
@@ -4709,8 +4712,6 @@ static algebraic_p derivative_funcall_build(funcall_p src, funcall_p repl)
         result = result ? result + dterm : dterm;
         if (!result)
             return nullptr;
-
-        sp += si->size();
     }
 
     return result;
